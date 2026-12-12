@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b18">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Moon finder</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE calm, night-sky instrument  IDEA a sighting scope / pocket star finder
+   PICTURE live sky window with horizon, bearings and the moon drawn in its true phase
+   COLOUR deep night navy, moonlight cream, one amber accent  TYPE Manrope
+   LAYOUT full-height viewfinder, guidance over it, facts and settings below */
+:root{--bg:#070b18;--sky:#0d1530;--ground:#1a1410;--ink:#ecebe4;--dim:#9aa3b8;--moon:#f4ecd2;--acc:#ffb547;--line:rgba(236,235,228,.14)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button,input{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.view{position:relative;height:min(72vh,720px);min-height:380px;background:var(--sky);overflow:hidden;touch-action:none}
+.view canvas{position:absolute;inset:0;width:100%;height:100%}
+.top{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top) + 12px) 16px 0;font-size:13px;color:var(--dim);pointer-events:none}
+.top b{color:var(--ink);font-weight:800;font-size:15px}
+.guide{position:absolute;left:0;right:0;bottom:0;padding:14px 16px 16px;background:linear-gradient(transparent,rgba(7,11,24,.92) 45%);text-align:center}
+.guide .big{font-size:clamp(22px,6.5vw,34px);font-weight:800;line-height:1.1}
+.guide .sub{color:var(--dim);font-size:14px;margin-top:4px}
+.on .big{color:var(--acc)}
+.start{position:absolute;inset:0;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;background:rgba(7,11,24,.86);z-index:5}
+.start h1{margin:0;font-size:40px;line-height:1.05}
+.start p{margin:0 auto;max-width:30ch;color:var(--dim)}
+.btn{min-height:46px;padding:10px 22px;border-radius:999px;border:1px solid var(--line);background:#16203f;color:var(--ink);font-weight:600;cursor:pointer}
+.btn.pri{background:var(--acc);color:#1b1205;border:0;font-weight:800}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn:disabled{opacity:.4}
+.badge{position:absolute;top:calc(env(safe-area-inset-top) + 40px);left:50%;transform:translateX(-50%);z-index:3;min-height:36px;padding:6px 14px;border-radius:999px;border:0;background:var(--acc);color:#1b1205;font-weight:800;font-size:13px;white-space:nowrap;cursor:pointer}
+.badge[hidden]{display:none}
+</style>
+<style>
+#glow{position:fixed;inset:0;z-index:10;pointer-events:none;opacity:0;mix-blend-mode:screen}
+</style>
+<div id="glow" aria-hidden="true"></div>
+<section class="view" id="view">
+  <canvas id="cv"></canvas>
+  <div class="top"><span><b>Moon finder</b></span><span id="phoneTxt">—</span></div>
+  <button class="badge" id="tBadge" hidden></button>
+  <div class="guide" id="guide"><div class="big" id="gBig">Waiting for sensors…</div><div class="sub" id="gSub"></div></div>
+  <div class="start" id="start">
+    <h1>Moon finder</h1>
+    <p>Point the back of your phone at the sky, as if taking a photo. Hold it flat to get a compass view.</p>
+    <div><button class="btn pri" id="go">Start</button></div>
+    <p style="font-size:13px">Needs location and motion-sensor permission.</p>
+  </div>
+</section>
+
+<style>
+.tl{max-width:720px;margin:0 auto;padding:16px 16px 0}
+.tlhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.tlhead strong{font-size:19px;white-space:nowrap}
+.tlhead span{font-size:13px;color:var(--dim);white-space:nowrap}
+.tl input[type=range]{width:100%;display:block}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin:-4px 0 10px}
+.tlbtns{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.tlbtns .btn{padding:8px 4px;font-size:14px}
+</style>
+<section class="tl" aria-label="Timeline">
+  <div class="tlhead"><strong id="tlTime">Now</strong><span id="tlRel">Live</span></div>
+  <input type="range" id="tl" min="-1440" max="1440" step="5" value="0" aria-label="Scrub time, minutes from center">
+  <div class="ticks"><span>−24 h</span><span id="tlMid">now</span><span>+24 h</span></div>
+  <div class="tlbtns">
+    <button class="btn" data-d="-7">−7d</button><button class="btn" data-d="-1">−1d</button>
+    <button class="btn pri" id="tNow">Now</button>
+    <button class="btn" data-d="1">+1d</button><button class="btn" data-d="7">+7d</button>
+  </div>
+</section>
+
+<style>
+.wrap{max-width:720px;margin:0 auto;padding:18px 16px calc(env(safe-area-inset-bottom) + 28px)}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.facts div{background:var(--bg);padding:12px 14px}
+.facts span{display:block;font-size:13px;color:var(--dim)}
+.facts strong{font-size:19px;white-space:nowrap}
+.phase{margin-top:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.phase .hd{display:flex;align-items:center;gap:16px;padding:14px}
+.phase canvas{width:88px;height:88px;flex:none}
+.phase .nm{font-size:24px;font-weight:800;line-height:1.1}
+.phase .pl{color:var(--dim);font-size:14px;margin-top:4px}
+.phase .facts{border:0;border-top:1px solid var(--line);border-radius:0}
+.note{font-size:13px;color:var(--dim);margin:12px 2px}
+details{margin-top:16px;border:1px solid var(--line);border-radius:14px;padding:4px 14px}
+summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0}
+.row label{font-size:14px;color:var(--dim);flex:1 1 100%}
+input[type=number]{width:120px;min-height:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:#0e1427;color:var(--ink);font-size:16px}
+input[type=range]{flex:1;accent-color:var(--acc);min-height:44px}
+#sim{display:none}
+</style>
+<main class="wrap">
+  <div class="facts" id="facts">
+    <div><span>Moon altitude</span><strong id="fAlt">—</strong></div>
+    <div><span>Moon bearing</span><strong id="fAz">—</strong></div>
+    <div><span id="fNext1L">Next rise</span><strong id="fNext1">—</strong></div>
+    <div><span id="fNext2L">Next set</span><strong id="fNext2">—</strong></div>
+  </div>
+  <div class="phase">
+    <div class="hd"><canvas id="phCv" aria-label="Current moon phase"></canvas>
+      <div><div class="nm" id="fPhase">—</div><div class="pl" id="fPhase2">—</div></div></div>
+    <div class="facts">
+      <div><span id="fFullL">Next full moon</span><strong id="fFull">—</strong></div>
+      <div><span id="fNewL">Next new moon</span><strong id="fNew">—</strong></div>
+      <div><span>Moon age</span><strong id="fAge">—</strong></div>
+      <div><span>Distance</span><strong id="fDist">—</strong></div>
+    </div>
+  </div>
+  <p class="note" id="locTxt">Location: not set</p>
+
+  <details id="sim">
+    <summary>No compass detected: simulate pointing</summary>
+    <div class="row"><label for="sH">Facing <span id="sHv">180°</span></label><input type="range" id="sH" min="0" max="359" value="180"></div>
+    <div class="row"><label for="sT">Tilt <span id="sTv">20°</span></label><input type="range" id="sT" min="-89" max="89" value="20"></div>
+  </details>
+
+  <div class="row" style="margin-top:16px">
+    <label style="flex:1;display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);font-size:16px"><input type="checkbox" id="glowOn" style="width:22px;height:22px;accent-color:var(--acc)"> Warm edge glow toward the moon</label>
+  </div>
+
+  <details>
+    <summary>Compass correction</summary>
+    <p class="note">Phone compasses point to magnetic north. Add your magnetic declination (east is positive) to get true north. In Orange County it's about 11° east. For the best accuracy, aim the center of the screen at the real moon and tap Align.</p>
+    <div class="row">
+      <label for="corr">Correction (degrees)</label>
+      <input type="number" id="corr" step="0.5" inputmode="decimal">
+      <button class="btn" id="align">Align on the moon</button>
+      <button class="btn" id="reset">Reset</button>
+    </div>
+  </details>
+
+  <details>
+    <summary>Location</summary>
+    <div class="row">
+      <label for="lat">Latitude, longitude (decimal degrees, west is negative)</label>
+      <input type="number" id="lat" step="0.0001" inputmode="decimal" placeholder="33.68">
+      <input type="number" id="lon" step="0.0001" inputmode="decimal" placeholder="-117.83">
+    </div>
+    <div class="row"><button class="btn" id="setLoc">Use these</button><button class="btn" id="gps">Use GPS</button></div>
+  </details>
+  <p class="note" id="ver" style="text-align:center;margin-top:20px"></p>
+</main>
+<style>
+.upd{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 16px);transform:translateX(-50%);z-index:20;min-height:46px;padding:10px 20px;border:0;border-radius:999px;background:#ecebe4;color:#0d1530;font-weight:800;box-shadow:0 8px 30px rgba(0,0,0,.5);white-space:nowrap;cursor:pointer}
+.upd[hidden]{display:none}
+</style>
+<button class="upd" id="upd" hidden>Update available · tap to refresh</button>
+
+<script id="astro">
+// ---- Astronomy: moon (truncated Meeus ch. 47), sun, alt/az ----
+const D2R=Math.PI/180,R2D=180/Math.PI;
+const sd=x=>Math.sin(x*D2R),cd=x=>Math.cos(x*D2R),n360=x=>((x%360)+360)%360;
+function julian(d){return d.getTime()/86400000+2440587.5}
+const LT=[[0,0,1,0,6288774,-20905355],[2,0,-1,0,1274027,-3699111],[2,0,0,0,658314,-2955968],[0,0,2,0,213618,-569925],[0,1,0,0,-185116,48888],[0,0,0,2,-114332,-3149],[2,0,-2,0,58793,246158],[2,-1,-1,0,57066,-152138],[2,0,1,0,53322,-170733],[2,-1,0,0,45758,-204586],[0,1,-1,0,-40923,-129620],[1,0,0,0,-34720,108743],[0,1,1,0,-30383,104755],[2,0,0,-2,15327,10321],[0,0,1,2,-12528,0],[0,0,1,-2,10980,79661],[4,0,-1,0,10675,-34782],[0,0,3,0,10034,-23210],[4,0,-2,0,8548,-21636],[2,1,-1,0,-7888,24208],[2,1,0,0,-6766,30824],[1,0,-1,0,-5163,-8379],[1,1,0,0,4987,-16675],[2,-1,1,0,4036,-12831]];
+const BT=[[0,0,0,1,5128122],[0,0,1,1,280602],[0,0,1,-1,277693],[2,0,0,-1,173237],[2,0,-1,1,55413],[2,0,-1,-1,46271],[2,0,0,1,32573],[0,0,2,1,17198],[2,0,1,-1,9266],[0,0,2,-1,8822],[2,-1,0,-1,8216],[2,0,-2,-1,4324],[2,0,1,1,4200]];
+function moonEcl(JD){
+  const T=(JD+69/86400-2451545)/36525;
+  const Lp=n360(218.3164477+481267.88123421*T),D=n360(297.8501921+445267.1114034*T),
+        M=n360(357.5291092+35999.0502909*T),Mp=n360(134.9633964+477198.8675055*T),F=n360(93.2720950+483202.0175233*T);
+  const E=1-0.002516*T,A1=119.75+131.849*T,A2=53.09+479264.29*T,A3=313.45+481266.484*T;
+  let sl=0,sr=0,sb=0;
+  for(const[d,m,mp,f,l,r]of LT){const a=d*D+m*M+mp*Mp+f*F,e=Math.abs(m)===1?E:m===2?E*E:1;sl+=l*e*sd(a);sr+=r*e*cd(a)}
+  for(const[d,m,mp,f,b]of BT){const e=Math.abs(m)===1?E:1;sb+=b*e*sd(d*D+m*M+mp*Mp+f*F)}
+  sl+=3958*sd(A1)+1962*sd(Lp-F)+318*sd(A2);
+  sb+=-2235*sd(Lp)+382*sd(A3)+175*sd(A1-F)+175*sd(A1+F)+127*sd(Lp-Mp)-115*sd(Lp+Mp);
+  return{lon:n360(Lp+sl/1e6),lat:sb/1e6,dist:385000.56+sr/1000,T};
+}
+function sunEcl(JD){const n=JD-2451545,L=280.46+0.9856474*n,g=357.528+0.9856003*n;return{lon:n360(L+1.915*sd(g)+0.02*sd(2*g)),lat:0,dist:149597870*(1.00014-0.01671*cd(g))}}
+function eclToHor(lon,lat,JD,phi,lam){
+  const T=(JD-2451545)/36525,eps=23.4392911-0.0130042*T;
+  const ra=Math.atan2(sd(lon)*cd(eps)-Math.tan(lat*D2R)*sd(eps),cd(lon))*R2D;
+  const dec=Math.asin(sd(lat)*cd(eps)+cd(lat)*sd(eps)*sd(lon))*R2D;
+  const gmst=280.46061837+360.98564736629*(JD-2451545)+0.000387933*T*T;
+  const H=n360(gmst+lam-ra);
+  const alt=Math.asin(sd(phi)*sd(dec)+cd(phi)*cd(dec)*cd(H))*R2D;
+  const az=n360(Math.atan2(-cd(dec)*sd(H),sd(dec)*cd(phi)-cd(dec)*cd(H)*sd(phi))*R2D);
+  return{alt,az};
+}
+function refract(h){return h<-1.5?0:1.02/Math.tan((h+10.3/(h+5.11))*D2R)/60}
+function moonAt(date,phi,lam){
+  const JD=julian(date),m=moonEcl(JD),s=sunEcl(JD);
+  const h=eclToHor(m.lon,m.lat,JD,phi,lam);
+  const par=Math.asin(6378.14/m.dist)*R2D,geo=h.alt-par*cd(h.alt);
+  const alt=geo+refract(geo);
+  const psi=Math.acos(cd(m.lat)*cd(m.lon-s.lon));
+  const i=Math.atan2(s.dist*Math.sin(psi),m.dist-s.dist*Math.cos(psi));
+  const elong=n360(m.lon-s.lon);
+  const sh=eclToHor(s.lon,0,JD,phi,lam);
+  return{alt,az:h.az,dist:m.dist,illum:(1+Math.cos(i))/2,elong,sunAlt:sh.alt+refract(sh.alt),sunAz:sh.az};
+}
+function phaseName(e){return e<7||e>353?'New moon':e<83?'Waxing crescent':e<97?'First quarter':e<173?'Waxing gibbous':e<187?'Full moon':e<263?'Waning gibbous':e<277?'Last quarter':'Waning crescent'}
+function riseSet(from,phi,lam){
+  const thr=-0.26,step=6e5;let rise=null,set=null,prev=moonAt(from,phi,lam).alt-thr;
+  for(let t=from.getTime()+step;t<=from.getTime()+30*3600e3&&(!rise||!set);t+=step){
+    const cur=moonAt(new Date(t),phi,lam).alt-thr;
+    if((prev<0)!==(cur<0)){const tc=new Date(t-step*cur/(cur-prev));if(cur>0){if(!rise)rise=tc}else if(!set)set=tc}
+    prev=cur;
+  }
+  return{rise,set};
+}
+function phaseEvents(from,phi,lam){
+  const step=6*3600e3;let prev=moonAt(from,phi,lam).elong,full=null,nw=null;
+  for(let x=from.getTime()+step;x<from.getTime()+32*864e5&&(!full||!nw);x+=step){
+    const e=moonAt(new Date(x),phi,lam).elong;
+    if(!full&&prev<180&&e>=180)full=new Date(x-step*(e-180)/(e-prev));
+    if(!nw&&e<prev-180)nw=new Date(x-step*e/(e+360-prev));
+    prev=e;
+  }
+  return{full,nw};
+}
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+const store={get(k,d){try{const v=localStorage.getItem('moonfinder.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('moonfinder.'+k,JSON.stringify(v))}catch(e){}}};
+const DIRS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const dirName=a=>DIRS[Math.round(n360(a)/22.5)%16];
+const wrap180=a=>{a=n360(a);return a>180?a-360:a};
+
+let loc=store.get('loc',null),corr=store.get('corr',11),moon=null,rs=null,lastRS=null;
+let dayOff=0,path=null,pathT=null,ph=null,phT=null;
+const tOffset=()=>dayOff*864e5+(+$('tl').value)*6e4;
+const viewT=()=>new Date(Date.now()+tOffset());
+let ori=null,src=null,iosOff=null,gotOri=false,sim=false,started=false;
+let basis=null; // smoothed {X,Y,Z} device axes in world ENU
+$('corr').value=corr;
+
+// ---- vectors ----
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const mul=(a,k)=>[a[0]*k,a[1]*k,a[2]*k];
+const nrm=a=>{const l=Math.hypot(...a)||1;return mul(a,1/l)};
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const dirVec=(az,alt)=>[cd(alt)*sd(az),cd(alt)*cd(az),sd(alt)];
+const vAz=v=>n360(Math.atan2(v[0],v[1])*R2D),vAlt=v=>Math.asin(Math.max(-1,Math.min(1,v[2])))*R2D;
+
+function matFromEuler(a,b,g){ // W3C DeviceOrientation, world = East,North,Up
+  const cA=cd(a),sA=sd(a),cB=cd(b),sB=sd(b),cG=cd(g),sG=sd(g);
+  return{X:[cA*cG-sA*sB*sG,cG*sA+cA*sB*sG,-cB*sG],Y:[-cB*sA,cA*cB,sB],Z:[cG*sA*sB+cA*sG,sA*sG-cA*cG*sB,cB*cG]};
+}
+function matFromSim(H,T){const f=dirVec(H,T),up=dirVec(H,T+90),r=nrm(cross(f,up));return{X:r,Y:up,Z:mul(f,-1)}}
+function smooth(target){
+  if(!basis){basis=target;return}
+  const k=0.22,l=(p,q)=>nrm([p[0]+(q[0]-p[0])*k,p[1]+(q[1]-p[1])*k,p[2]+(q[2]-p[2])*k]);
+  const Z=l(basis.Z,target.Z);let Y=l(basis.Y,target.Y);Y=nrm(sub(Y,mul(Z,dot(Y,Z))));basis={X:cross(Y,Z),Y,Z};
+}
+function screenAxes(b){ // account for screen rotation
+  const a=(screen.orientation&&screen.orientation.angle)||window.orientation||0,c=cd(a),s=sd(a);
+  return{xs:nrm([b.X[0]*c-b.Y[0]*s,b.X[1]*c-b.Y[1]*s,b.X[2]*c-b.Y[2]*s]),ys:nrm([b.X[0]*s+b.Y[0]*c,b.X[1]*s+b.Y[1]*c,b.X[2]*s+b.Y[2]*c]),fw:mul(b.Z,-1)};
+}
+
+// ---- sensors ----
+function onAbs(e){if(e.alpha==null)return;src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma};gotOri=true}
+function onRel(e){
+  if(src==='abs'||e.alpha==null)return;
+  if(e.webkitCompassHeading!=null){
+    const off=n360(360-e.webkitCompassHeading-e.alpha);
+    if(iosOff==null)iosOff=off;else if(Math.abs(e.beta)<60)iosOff=n360(iosOff+wrap180(off-iosOff)*0.1);
+    src='ios';ori={a:n360(e.alpha+iosOff),b:e.beta,g:e.gamma};
+  }else if(e.absolute){src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma}}
+  else{src='rel';ori={a:e.alpha,b:e.beta,g:e.gamma}}
+  gotOri=true;
+}
+async function start(auto){
+  let ok=true;
+  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)ok=(await DeviceOrientationEvent.requestPermission())==='granted'}catch(e){ok=false}
+  if(auto&&!ok)return; // this phone needs a tap before it shares motion: keep the Start button
+  $('start').style.display='none';
+  if(started)return;started=true;
+  window.addEventListener('deviceorientationabsolute',onAbs);
+  window.addEventListener('deviceorientation',onRel);
+  useGPS();
+  try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}
+  setTimeout(()=>{if(!gotOri){sim=true;$('sim').style.display='block';$('sim').open=true}},2500);
+}
+function useGPS(){
+  if(!navigator.geolocation){$('locTxt').textContent='GPS not available. Enter your location below.';return}
+  navigator.geolocation.watchPosition(p=>{setLoc(p.coords.latitude,p.coords.longitude,'GPS',p.coords.accuracy)},
+    err=>{$('locTxt').textContent=(loc?'Using saved location. ':'')+'GPS unavailable ('+err.message+'). Enter your location below.'},
+    {enableHighAccuracy:false,maximumAge:60000,timeout:20000});
+}
+function setLoc(lat,lon,how,acc){
+  loc={lat,lon};store.set('loc',loc);lastRS=pathT=phT=null;
+  $('locTxt').textContent=`Location (${how}): ${lat.toFixed(3)}°, ${lon.toFixed(3)}°`+(acc?` ±${Math.round(acc)} m`:'');
+  $('lat').value=lat.toFixed(4);$('lon').value=lon.toFixed(4);
+}
+if(loc)setLoc(loc.lat,loc.lon,'saved');
+
+// ---- moon data ----
+const tfmt=d=>{if(!d)return'—';const t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([],{weekday:'short'})+' '+t};
+const far=(a,b,ms)=>a==null||Math.abs(a-b)>ms;
+function updateTimeUI(){
+  const off=tOffset(),t=viewT(),live=Math.abs(off)<60000;
+  $('tlTime').textContent=live?'Now':t.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})+', '+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  const h=Math.abs(off)/36e5,d=Math.floor(h/24),hh=Math.floor(h%24),mm=Math.round(Math.abs(off)/6e4%60);
+  $('tlRel').textContent=live?'Live':(off>0?'+':'−')+(d?d+'d ':'')+hh+'h '+mm+'m';
+  $('tlMid').textContent=dayOff?(dayOff>0?'+':'−')+Math.abs(dayOff)+'d':'now';
+  $('tBadge').hidden=live;$('tBadge').textContent='Viewing '+tfmt(t)+' · tap for now';
+  $('align').disabled=!live;
+}
+function drawPhaseCard(){
+  const c=$('phCv'),d=devicePixelRatio||1,s=88;
+  if(c.width!==s*d){c.width=c.height=s*d}
+  const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,s,s);
+  const waxing=moon.elong<180,north=!loc||loc.lat>=0;
+  drawMoon(x,s/2,s/2,s/2-8,moon.illum,(waxing===north)?0:Math.PI,false);
+}
+function updateMoon(){
+  updateTimeUI();
+  if(!loc)return;
+  const now=viewT();moon=moonAt(now,loc.lat,loc.lon);
+  if(far(lastRS,+now,60000)){rs=riseSet(now,loc.lat,loc.lon);lastRS=+now}
+  if(far(pathT,+now,300000)){path=[];for(let h=-12;h<=12;h++){const d=new Date(+now+h*36e5),m=moonAt(d,loc.lat,loc.lon);path.push({h,alt:m.alt,az:m.az,d})}pathT=+now}
+  if(far(phT,+now,3600e3)){ph=phaseEvents(now,loc.lat,loc.lon);phT=+now}
+  $('fAlt').textContent=(moon.alt>=0?'':'−')+Math.abs(moon.alt).toFixed(1)+'°'+(moon.alt>=0?' up':' below');
+  $('fAz').textContent=moon.az.toFixed(0)+'° '+dirName(moon.az);
+  const first=rs.rise&&(!rs.set||rs.rise<rs.set)?['Next rise',rs.rise,'Next set',rs.set]:['Next set',rs.set,'Next rise',rs.rise];
+  $('fNext1L').textContent=first[0];$('fNext1').textContent=tfmt(first[1]);
+  $('fNext2L').textContent=first[2];$('fNext2').textContent=tfmt(first[3]);
+  $('fPhase').textContent=phaseName(moon.elong);
+  $('fPhase2').textContent=Math.round(moon.illum*100)+'% lit · '+(moon.elong<180?'growing':'shrinking');
+  const dfmt=d=>d?d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}):'—',inD=d=>d?Math.round((d-now)/864e5):0;
+  $('fFull').textContent=dfmt(ph.full);$('fFullL').textContent='Next full moon'+(ph.full?' · in '+inD(ph.full)+'d':'');
+  $('fNew').textContent=dfmt(ph.nw);$('fNewL').textContent='Next new moon'+(ph.nw?' · in '+inD(ph.nw)+'d':'');
+  $('fAge').textContent=(moon.elong/360*29.53).toFixed(1)+' days';
+  $('fDist').textContent=Math.round(moon.dist*0.621371).toLocaleString()+' mi';
+  drawPhaseCard();
+}
+
+// ---- drawing ----
+function resize(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0)}
+new ResizeObserver(resize).observe(cv);
+const stars=Array.from({length:220},()=>{const az=Math.random()*360,alt=Math.asin(Math.random())*R2D;return[dirVec(az,alt),Math.random()*1.2+.3]});
+
+function drawMoon(c,x,y,r,illum,litAng,below){
+  c.save();c.translate(x,y);c.rotate(litAng);
+  c.globalAlpha=below?.45:1;
+  c.shadowColor='rgba(244,236,210,.55)';c.shadowBlur=below?0:r*.9;
+  c.beginPath();c.arc(0,0,r,0,7);c.fillStyle='#2a2f42';c.fill();c.shadowBlur=0;
+  const rx=r*Math.abs(1-2*illum);
+  c.beginPath();c.arc(0,0,r,-Math.PI/2,Math.PI/2);
+  if(illum>=.5)c.ellipse(0,0,rx,r,0,Math.PI/2,Math.PI*1.5,false);else c.ellipse(0,0,rx,r,0,Math.PI/2,-Math.PI/2,true);
+  c.fillStyle='#f4ecd2';c.fill();
+  c.restore();
+}
+const hourLbl=d=>d.toLocaleTimeString([],{hour:'numeric'});
+function arrow(x,y,ang,col){ctx.save();ctx.translate(x,y);ctx.rotate(ang);ctx.beginPath();ctx.moveTo(18,0);ctx.lineTo(-10,-13);ctx.lineTo(-4,0);ctx.lineTo(-10,13);ctx.closePath();ctx.fillStyle=col;ctx.fill();ctx.restore()}
+
+function drawScope(W,H,ax){
+  const {xs,ys,fw}=ax,cx=W/2,cy=H/2,f=Math.max(W,H)/2/Math.tan(35*D2R);
+  const proj=v=>{const z=dot(v,fw);return z>0.02?{x:cx+f*dot(v,xs)/z,y:cy-f*dot(v,ys)/z,z}:null};
+  // sky + ground
+  ctx.fillStyle='#0d1530';ctx.fillRect(0,0,W,H);
+  const ux=xs[2],uy=ys[2],uz=fw[2],q=ux*ux+uy*uy;
+  for(const[s,m]of stars){if(s[2]<0.02)continue;const p=proj(s);if(p){ctx.fillStyle='rgba(236,235,228,.55)';ctx.fillRect(p.x,p.y,m,m)}}
+  if(q>1e-4){
+    const k=-uz*f/q,px=cx+ux*k,py=cy-uy*k,dx=-uy,dy=-ux,L=4*(W+H);
+    // ground side is direction (-ux, +uy) in canvas coords
+    const gx=-ux/Math.sqrt(q),gy=uy/Math.sqrt(q);
+    ctx.beginPath();ctx.moveTo(px+dx*L,py+dy*L);ctx.lineTo(px-dx*L,py-dy*L);ctx.lineTo(px-dx*L+gx*L,py-dy*L+gy*L);ctx.lineTo(px+dx*L+gx*L,py+dy*L+gy*L);ctx.closePath();
+    ctx.fillStyle='rgba(28,22,16,.93)';ctx.fill();
+    ctx.beginPath();ctx.moveTo(px+dx*L,py+dy*L);ctx.lineTo(px-dx*L,py-dy*L);ctx.strokeStyle='rgba(255,181,71,.7)';ctx.lineWidth=1.5;ctx.stroke();
+  }else if(uz<0){ctx.fillStyle='rgba(28,22,16,.93)';ctx.fillRect(0,0,W,H)}
+  // bearing ticks on horizon
+  ctx.font='600 13px Manrope,system-ui';ctx.textAlign='center';
+  for(let a=0;a<360;a+=15){const p=proj(dirVec(a,0));if(!p||p.x<-40||p.x>W+40||p.y<-40||p.y>H+40)continue;
+    const card=a%45===0;ctx.strokeStyle='rgba(255,181,71,.8)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(p.x,p.y-(card?10:5));ctx.lineTo(p.x,p.y+(card?10:5));ctx.stroke();
+    if(card){ctx.fillStyle='#ffb547';ctx.fillText(dirName(a),p.x,p.y-16)}else{ctx.fillStyle='rgba(154,163,184,.9)';ctx.fillText(a+'°',p.x,p.y+22)}}
+  // reticle
+  ctx.strokeStyle='rgba(236,235,228,.5)';ctx.lineWidth=1.2;ctx.beginPath();ctx.arc(cx,cy,26,0,7);ctx.moveTo(cx-40,cy);ctx.lineTo(cx-30,cy);ctx.moveTo(cx+30,cy);ctx.lineTo(cx+40,cy);ctx.moveTo(cx,cy-40);ctx.lineTo(cx,cy-30);ctx.moveTo(cx,cy+30);ctx.lineTo(cx,cy+40);ctx.stroke();
+  if(!moon)return;
+  if(path){ // moon's track ±12 h, hour dots, labels every 3 h
+    let prev=null;ctx.lineWidth=1.5;ctx.font='600 12px Manrope,system-ui';
+    for(const pt of path){
+      const q=proj(dirVec(pt.az,pt.alt)),col=pt.alt<0?'rgba(154,163,184,.35)':'rgba(244,236,210,.5)';
+      if(q&&prev){ctx.strokeStyle=col;ctx.beginPath();ctx.moveTo(prev.x,prev.y);ctx.lineTo(q.x,q.y);ctx.stroke()}
+      if(q&&pt.h){ctx.fillStyle=col;ctx.beginPath();ctx.arc(q.x,q.y,pt.h%3?2:3.5,0,7);ctx.fill();
+        if(pt.h%3===0&&q.x>-20&&q.x<W+20&&q.y>-20&&q.y<H+20){ctx.fillStyle=pt.alt<0?'#9aa3b8':'#ecebe4';ctx.fillText(hourLbl(pt.d),q.x,q.y-9)}}
+      prev=q;
+    }
+  }
+  const mv=dirVec(moon.az,moon.alt),sv=dirVec(moon.sunAz,moon.sunAlt),p=proj(mv);
+  const r=Math.max(16,Math.min(W,H)*.06),pad=r+8,inView=p&&p.x>pad&&p.x<W-pad&&p.y>pad+40&&p.y<H-pad-70;
+  if(inView){
+    const toward=nrm(sub(sv,mul(mv,dot(sv,mv)))),p2=proj(nrm([mv[0]+toward[0]*.05,mv[1]+toward[1]*.05,mv[2]+toward[2]*.05]));
+    const lit=p2?Math.atan2(p2.y-p.y,p2.x-p.x):0;
+    drawMoon(ctx,p.x,p.y,r,moon.illum,lit,moon.alt<0);
+    ctx.fillStyle=moon.alt<0?'#9aa3b8':'#f4ecd2';ctx.font='600 13px Manrope,system-ui';ctx.fillText(moon.alt<0?'Moon (below horizon)':'Moon',p.x,p.y+r+18);
+  }else{
+    const sx=dot(mv,xs),sy=dot(mv,ys),behind=dot(mv,fw)<=0.02,dAz=wrap180(moon.az-vAz(fw));
+    const ang=behind?(dAz>=0?0:Math.PI):Math.atan2(-sy,sx);
+    const ex=(W/2-34)/Math.abs(Math.cos(ang)||1e-6),ey=(H/2-90)/Math.abs(Math.sin(ang)||1e-6),d=Math.min(ex,ey);
+    arrow(cx+Math.cos(ang)*d,cy+Math.sin(ang)*d,ang,moon.alt<0?'#9aa3b8':'#ffb547');
+  }
+}
+
+function drawCompass(W,H,ax){
+  const heading=vAz(ax.ys),cx=W/2,cy=H/2-20,R=Math.min(W,H*0.9)/2-50;
+  ctx.fillStyle='#0d1530';ctx.fillRect(0,0,W,H);
+  ctx.save();ctx.translate(cx,cy);
+  ctx.beginPath();ctx.arc(0,0,R*1.32,0,7);ctx.fillStyle='rgba(28,22,16,.9)';ctx.fill();
+  ctx.beginPath();ctx.arc(0,0,R,0,7);ctx.fillStyle='#111b3b';ctx.fill();ctx.strokeStyle='rgba(255,181,71,.7)';ctx.lineWidth=1.5;ctx.stroke();
+  ctx.strokeStyle='rgba(236,235,228,.12)';for(const k of[1/3,2/3]){ctx.beginPath();ctx.arc(0,0,R*k,0,7);ctx.stroke()}
+  ctx.font='800 15px Manrope,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+  for(let a=0;a<360;a+=15){const t=(a-heading)*D2R,s=Math.sin(t),c=-Math.cos(t),card=a%90===0;
+    ctx.strokeStyle=card?'#ffb547':'rgba(236,235,228,.35)';ctx.beginPath();ctx.moveTo(s*R,c*R);ctx.lineTo(s*(R-(card?14:7)),c*(R-(card?14:7)));ctx.stroke();
+    if(card){ctx.fillStyle=a===0?'#ffb547':'#ecebe4';ctx.fillText(dirName(a),s*(R-28),c*(R-28))}}
+  ctx.beginPath();ctx.moveTo(0,-R-14);ctx.lineTo(-8,-R-28);ctx.lineTo(8,-R-28);ctx.closePath();ctx.fillStyle='#ecebe4';ctx.fill();
+  const cpos=(az,alt)=>{const t=(az-heading)*D2R,rr=alt>=0?R*(90-alt)/90:R*(1+Math.min(-alt,90)/90*.3);return[Math.sin(t)*rr,-Math.cos(t)*rr]};
+  if(path){let prev=null;ctx.lineWidth=1.5;ctx.font='600 12px Manrope,system-ui';
+    for(const pt of path){const[qx,qy]=cpos(pt.az,pt.alt),col=pt.alt<0?'rgba(154,163,184,.35)':'rgba(244,236,210,.5)';
+      if(prev){ctx.strokeStyle=col;ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.lineTo(qx,qy);ctx.stroke()}
+      if(pt.h){ctx.fillStyle=col;ctx.beginPath();ctx.arc(qx,qy,pt.h%3?2:3.5,0,7);ctx.fill();if(pt.h%3===0&&pt.alt>=0){ctx.fillStyle='#ecebe4';ctx.fillText(hourLbl(pt.d),qx,qy-11)}}
+      prev=[qx,qy]}}
+  if(moon){
+    const[x,y]=cpos(moon.az,moon.alt);
+    ctx.setLineDash(moon.alt<0?[5,6]:[]);ctx.strokeStyle=moon.alt<0?'rgba(154,163,184,.6)':'rgba(255,181,71,.8)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(x,y);ctx.stroke();ctx.setLineDash([]);
+    drawMoon(ctx,x,y,Math.max(14,R*.09),moon.illum,(moon.sunAz-heading-90)*D2R,moon.alt<0);
+  }
+  ctx.restore();
+  ctx.fillStyle='rgba(154,163,184,.9)';ctx.font='600 12px Manrope,system-ui';ctx.textAlign='center';
+  ctx.fillText('Center = straight up · ring = horizon · outside = below horizon',W/2,cy+R*1.32+18);
+}
+
+function frame(){
+  const W=cv.clientWidth,H=cv.clientHeight;
+  let target=null;
+  if(sim){target=matFromSim(+$('sH').value,+$('sT').value)}
+  else if(ori){target=matFromEuler(n360(ori.a-(src==='rel'?0:corr)),ori.b,ori.g)}
+  if(target)smooth(target);
+  if(basis){
+    const ax=screenAxes(basis),camAz=vAz(ax.fw),camAlt=vAlt(ax.fw),flat=camAlt<-50;
+    if(flat)drawCompass(W,H,ax);else drawScope(W,H,ax);
+    const hd=flat?vAz(ax.ys):camAz;
+    $('phoneTxt').textContent=flat?`Heading ${hd.toFixed(0)}° ${dirName(hd)}`:`Facing ${camAz.toFixed(0)}° ${dirName(camAz)} · ${camAlt>=0?'up':'down'} ${Math.abs(camAlt).toFixed(0)}°`;
+    guide(flat,hd,camAlt);
+    edgeGlow(ax,flat,hd);
+  }else{ctx.fillStyle='#0d1530';ctx.fillRect(0,0,W,H)}
+  requestAnimationFrame(frame);
+}
+// ---- warm edge glow pointing toward the moon ----
+const glowEl=$('glow'),reduceMo=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let glowOn=store.get('glow',true),gdir=null,gLast='';
+$('glowOn').checked=glowOn;
+$('glowOn').onchange=()=>{glowOn=$('glowOn').checked;store.set('glow',glowOn)};
+function edgeGlow(ax,flat,hd){
+  if(!moon||!glowOn){glowEl.style.opacity=0;gdir=null;return}
+  const mv=dirVec(moon.az,moon.alt);let dx,dy,sep;
+  if(flat){const t=wrap180(moon.az-hd);dx=sd(t);dy=-cd(t);sep=Math.abs(t)}
+  else{
+    const sx=dot(mv,ax.xs),sy=dot(mv,ax.ys),z=dot(mv,ax.fw);
+    sep=Math.acos(Math.max(-1,Math.min(1,z)))*R2D;
+    if(z<=0.02){dx=wrap180(moon.az-vAz(ax.fw))>=0?1:-1;dy=0}else{const l=Math.hypot(sx,sy)||1;dx=sx/l;dy=-sy/l}
+  }
+  if(gdir){const k=.15;dx=gdir[0]+(dx-gdir[0])*k;dy=gdir[1]+(dy-gdir[1])*k;const l=Math.hypot(dx,dy)||1;dx/=l;dy/=l}
+  gdir=[dx,dy];
+  let a=Math.min(1,Math.max(0,(sep-6)/34));
+  if(!reduceMo)a*=.82+.18*Math.sin(performance.now()/650);
+  const W=innerWidth,H=innerHeight,k=Math.min(W/2/Math.max(Math.abs(dx),1e-6),H/2/Math.max(Math.abs(dy),1e-6));
+  const x=W/2+dx*k,y=H/2+dy*k,s2=dy*dy,rx=W*(.32+.3*s2),ry=H*(.42-.24*s2);
+  const css=`radial-gradient(ellipse ${rx|0}px ${ry|0}px at ${x|0}px ${y|0}px,rgba(255,190,90,.95) 0%,rgba(255,140,40,.5) 35%,rgba(255,110,30,.12) 70%,transparent 100%)`;
+  if(css!==gLast){glowEl.style.background=css;gLast=css}
+  glowEl.style.opacity=a.toFixed(2);
+}
+function guide(flat,hd,camAlt){
+  const g=$('guide');let big,sub;
+  if(!loc){big='Waiting for location…';sub='Allow location, or enter it below.'}
+  else if(!moon){big='Computing…';sub=''}
+  else{
+    const dAz=wrap180(moon.az-hd),dAlt=moon.alt-camAlt,where=moon.alt>=0?`${moon.alt.toFixed(0)}° above the horizon`:`${Math.abs(moon.alt).toFixed(0)}° below the horizon`;
+    const turn=Math.abs(dAz)<3?'':`Turn ${dAz>0?'right':'left'} ${Math.abs(dAz).toFixed(0)}°`;
+    if(flat){big=turn||'Moon is straight ahead';sub=`Moon is ${where}, toward the ${dirName(moon.az)}`}
+    else{
+      const tilt=Math.abs(dAlt)<3?'':`tilt ${dAlt>0?'up':'down'} ${Math.abs(dAlt).toFixed(0)}°`;
+      big=!turn&&!tilt?(moon.alt>=0?'You’re on the moon':'Moon is right there, under the ground'):[turn,tilt].filter(Boolean).join(', ');
+      big=big.charAt(0).toUpperCase()+big.slice(1);
+      sub=moon.alt>=0?`Moon is ${where}`+(moon.sunAlt>0?' (daytime: look for a pale moon)':''):`Moon is ${where}. ${rs&&rs.rise?'Rises '+tfmt(rs.rise):''}`;
+    }
+    g.classList.toggle('on',!big.startsWith('Turn')&&!big.startsWith('Tilt'));
+  }
+  if(moon&&Math.abs(tOffset())>=60000)sub='At '+tfmt(viewT())+': '+sub;
+  if(src==='rel')sub='Compass is not giving true heading on this device. '+sub;
+  $('gBig').textContent=big;$('gSub').textContent=sub;
+}
+
+// ---- controls ----
+$('go').onclick=()=>start(false);
+for(const id of['sH','sT']){$(id).oninput=()=>{$('sHv').textContent=$('sH').value+'°';$('sTv').textContent=$('sT').value+'°'}}
+$('corr').onchange=()=>{const v=parseFloat($('corr').value);if(isFinite(v)){corr=v;store.set('corr',corr)}};
+$('reset').onclick=()=>{corr=11;$('corr').value=corr;store.set('corr',corr)};
+$('tl').oninput=updateMoon;
+for(const b of document.querySelectorAll('[data-d]'))b.onclick=()=>{dayOff+=+b.dataset.d;updateMoon()};
+$('tNow').onclick=$('tBadge').onclick=()=>{dayOff=0;$('tl').value=0;updateMoon()};
+$('align').onclick=()=>{
+  if(!basis||!moon||sim||!ori||Math.abs(tOffset())>=60000)return;
+  const camAz=vAz(screenAxes(basis).fw);
+  corr=Math.round((corr+wrap180(moon.az-camAz))*10)/10;
+  $('corr').value=corr;store.set('corr',corr);
+};
+$('setLoc').onclick=()=>{const a=parseFloat($('lat').value),b=parseFloat($('lon').value);if(isFinite(a)&&isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180)setLoc(a,b,'manual')};
+$('gps').onclick=useGPS;
+resize();updateMoon();setInterval(updateMoon,1000);requestAnimationFrame(frame);
+
+// ---- app: version, offline copy, updates, auto-start ----
+const APP_VERSION='1.0.0'; // keep equal to VERSION in sw.js
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+$('ver').textContent='Version '+APP_VERSION+(standalone?' · installed app':'');
+if('serviceWorker' in navigator&&location.protocol!=='file:'){
+  const hadCtl=!!navigator.serviceWorker.controller;let reloading=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadCtl||reloading)return;reloading=true;location.reload()});
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    const show=()=>{$('upd').hidden=false};
+    if(reg.waiting&&hadCtl)show();
+    reg.addEventListener('updatefound',()=>{const w=reg.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)show()})});
+    $('upd').onclick=()=>{if(reg.waiting)reg.waiting.postMessage('skipWaiting');else location.reload()};
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reg.update().catch(()=>{})});
+    navigator.serviceWorker.ready.then(()=>{$('ver').textContent='Version '+APP_VERSION+(standalone?' · installed app':'')+' · works offline'});
+  }).catch(()=>{});
+}
+// Start right away if location was already allowed; phones that need a tap for motion keep the Start button.
+(async()=>{
+  try{const s=await navigator.permissions.query({name:'geolocation'});if(s.state==='granted')start(true)}catch(e){}
+})();
+}
+</script>
+</body>
+</html>
