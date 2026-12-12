@@ -30,6 +30,9 @@ button,input{font:inherit}
 .view canvas{position:absolute;inset:0;width:100%;height:100%}
 .top{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top) + 12px) 16px 0;font-size:13px;color:var(--dim);pointer-events:none}
 .top b{color:var(--ink);font-weight:800;font-size:15px}
+.top #phoneTxt{align-self:center;text-align:right}
+.pill{pointer-events:auto;min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(13,21,48,.85);color:var(--ink);font-weight:700;font-size:13px;white-space:nowrap;cursor:pointer}
+.pill[aria-pressed=false]{border-color:var(--acc);color:var(--acc)}
 .guide{position:absolute;left:0;right:0;bottom:0;padding:14px 16px 16px;background:linear-gradient(transparent,rgba(7,11,24,.92) 45%);text-align:center}
 .guide .big{font-size:clamp(22px,6.5vw,34px);font-weight:800;line-height:1.1}
 .guide .sub{color:var(--dim);font-size:14px;margin-top:4px}
@@ -41,7 +44,7 @@ button,input{font:inherit}
 .btn.pri{background:var(--acc);color:#1b1205;border:0;font-weight:800}
 .btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .btn:disabled{opacity:.4}
-.badge{position:absolute;top:calc(env(safe-area-inset-top) + 40px);left:50%;transform:translateX(-50%);z-index:3;min-height:36px;padding:6px 14px;border-radius:999px;border:0;background:var(--acc);color:#1b1205;font-weight:800;font-size:13px;white-space:nowrap;cursor:pointer}
+.badge{position:absolute;top:calc(env(safe-area-inset-top) + 58px);left:50%;transform:translateX(-50%);z-index:3;min-height:36px;padding:6px 14px;border-radius:999px;border:0;background:var(--acc);color:#1b1205;font-weight:800;font-size:13px;white-space:nowrap;cursor:pointer}
 .badge[hidden]{display:none}
 </style>
 <style>
@@ -50,7 +53,7 @@ button,input{font:inherit}
 <div id="glow" aria-hidden="true"></div>
 <section class="view" id="view">
   <canvas id="cv"></canvas>
-  <div class="top"><span><b>Moon finder</b></span><span id="phoneTxt">—</span></div>
+  <div class="top"><button class="pill" id="acBtn" aria-pressed="true" title="Switch to the compass dial when the phone is held flat">Auto compass: On</button><span id="phoneTxt">—</span></div>
   <button class="badge" id="tBadge" hidden></button>
   <div class="guide" id="guide"><div class="big" id="gBig">Waiting for sensors…</div><div class="sub" id="gSub"></div></div>
   <div class="start" id="start">
@@ -260,13 +263,29 @@ function smooth(target){
   const k=0.22,l=(p,q)=>nrm([p[0]+(q[0]-p[0])*k,p[1]+(q[1]-p[1])*k,p[2]+(q[2]-p[2])*k]);
   const Z=l(basis.Z,target.Z);let Y=l(basis.Y,target.Y);Y=nrm(sub(Y,mul(Z,dot(Y,Z))));basis={X:cross(Y,Z),Y,Z};
 }
+// Heading filter (same approach as Dragon Radar): rolling average of the last 8 sensor
+// readings, and any reading more than 60° away from that average is thrown out as a spike.
+// Three spikes in a row means the phone really moved, so the filter restarts from there.
+const BUF=[],BUFN=8,SPIKE=60;let spikes=0;
+const angBetween=(a,b)=>Math.acos(Math.max(-1,Math.min(1,dot(a,b))))*R2D;
+function avgBasis(){
+  let z=[0,0,0],y=[0,0,0];for(const m of BUF){for(let i=0;i<3;i++){z[i]+=m.Z[i];y[i]+=m.Y[i]}}
+  const Z=nrm(z),Y=nrm(sub(y,mul(Z,dot(y,Z))));return{X:cross(Y,Z),Y,Z};
+}
+function pushSample(a,b,g){
+  if(a==null||b==null||g==null)return;
+  const m=matFromEuler(n360(a-(src==='rel'?0:corr)),b,g);
+  if(BUF.length){const av=avgBasis();
+    if(Math.max(angBetween(av.Z,m.Z),angBetween(av.Y,m.Y))>SPIKE){if(++spikes<3)return;BUF.length=0}}
+  spikes=0;BUF.push(m);if(BUF.length>BUFN)BUF.shift();
+}
 function screenAxes(b){ // account for screen rotation
   const a=(screen.orientation&&screen.orientation.angle)||window.orientation||0,c=cd(a),s=sd(a);
   return{xs:nrm([b.X[0]*c-b.Y[0]*s,b.X[1]*c-b.Y[1]*s,b.X[2]*c-b.Y[2]*s]),ys:nrm([b.X[0]*s+b.Y[0]*c,b.X[1]*s+b.Y[1]*c,b.X[2]*s+b.Y[2]*c]),fw:mul(b.Z,-1)};
 }
 
 // ---- sensors ----
-function onAbs(e){if(e.alpha==null)return;src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma};gotOri=true}
+function onAbs(e){if(e.alpha==null)return;src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma};gotOri=true;pushSample(ori.a,ori.b,ori.g)}
 function onRel(e){
   if(src==='abs'||e.alpha==null)return;
   if(e.webkitCompassHeading!=null){
@@ -275,7 +294,7 @@ function onRel(e){
     src='ios';ori={a:n360(e.alpha+iosOff),b:e.beta,g:e.gamma};
   }else if(e.absolute){src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma}}
   else{src='rel';ori={a:e.alpha,b:e.beta,g:e.gamma}}
-  gotOri=true;
+  gotOri=true;pushSample(ori.a,ori.b,ori.g);
 }
 async function start(auto){
   let ok=true;
@@ -291,9 +310,18 @@ async function start(auto){
 }
 function useGPS(){
   if(!navigator.geolocation){$('locTxt').textContent='GPS not available. Enter your location below.';return}
-  navigator.geolocation.watchPosition(p=>{setLoc(p.coords.latitude,p.coords.longitude,'GPS',p.coords.accuracy)},
+  navigator.geolocation.watchPosition(p=>{gpsFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy)},
     err=>{$('locTxt').textContent=(loc?'Using saved location. ':'')+'GPS unavailable ('+err.message+'). Enter your location below.'},
     {enableHighAccuracy:false,maximumAge:60000,timeout:20000});
+}
+// GPS steadying: the moon's position doesn't change noticeably within a few hundred meters,
+// so small GPS wobble is ignored. Only a real move of 0.5 km or more updates the location and
+// recomputes the path, rise/set and phase dates; a vague fix (worse than 5 km) never replaces a good one.
+const distKm=(a,b)=>{const x=(b.lon-a.lon)*cd((a.lat+b.lat)/2),y=b.lat-a.lat;return Math.hypot(x,y)*111.2};
+function gpsFix(lat,lon,acc){
+  if(loc&&acc>5000)return;
+  if(loc&&distKm(loc,{lat,lon})<0.5){$('locTxt').textContent=`Location (GPS): ${loc.lat.toFixed(3)}°, ${loc.lon.toFixed(3)}° ±${Math.round(acc)} m`;return}
+  setLoc(lat,lon,'GPS',acc);
 }
 function setLoc(lat,lon,how,acc){
   loc={lat,lon};store.set('loc',loc);lastRS=pathT=phT=null;
@@ -438,14 +466,21 @@ function drawCompass(W,H,ax){
   ctx.fillText('Center = straight up · ring = horizon · outside = below horizon',W/2,cy+R*1.32+18);
 }
 
+let autoCompass=store.get('autoCompass',true),flatMode=false;
+function paintAC(){$('acBtn').setAttribute('aria-pressed',autoCompass);$('acBtn').textContent='Auto compass: '+(autoCompass?'On':'Off')}
+paintAC();
+$('acBtn').onclick=()=>{autoCompass=!autoCompass;store.set('autoCompass',autoCompass);paintAC()};
 function frame(){
   const W=cv.clientWidth,H=cv.clientHeight;
   let target=null;
   if(sim){target=matFromSim(+$('sH').value,+$('sT').value)}
-  else if(ori){target=matFromEuler(n360(ori.a-(src==='rel'?0:corr)),ori.b,ori.g)}
+  else if(BUF.length){target=avgBasis()}
   if(target)smooth(target);
   if(basis){
-    const ax=screenAxes(basis),camAz=vAz(ax.fw),camAlt=vAlt(ax.fw),flat=camAlt<-50;
+    const ax=screenAxes(basis),camAz=vAz(ax.fw),camAlt=vAlt(ax.fw);
+    // compass dial when held flat: enter below −50°, leave above −45° (5° hysteresis, no flicker)
+    if(!autoCompass)flatMode=false;else if(!flatMode&&camAlt<-50)flatMode=true;else if(flatMode&&camAlt>-45)flatMode=false;
+    const flat=flatMode;
     if(flat)drawCompass(W,H,ax);else drawScope(W,H,ax);
     const hd=flat?vAz(ax.ys):camAz;
     $('phoneTxt').textContent=flat?`Heading ${hd.toFixed(0)}° ${dirName(hd)}`:`Facing ${camAz.toFixed(0)}° ${dirName(camAz)} · ${camAlt>=0?'up':'down'} ${Math.abs(camAlt).toFixed(0)}°`;
@@ -518,7 +553,7 @@ $('gps').onclick=useGPS;
 resize();updateMoon();setInterval(updateMoon,1000);requestAnimationFrame(frame);
 
 // ---- app: version, offline copy, updates, auto-start ----
-const APP_VERSION='1.0.0'; // keep equal to VERSION in sw.js
+const APP_VERSION='1.0.1'; // keep equal to VERSION in sw.js
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 $('ver').textContent='Version '+APP_VERSION+(standalone?' · installed app':'');
 if('serviceWorker' in navigator&&location.protocol!=='file:'){

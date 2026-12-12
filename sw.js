@@ -1,6 +1,6 @@
 // Moon finder service worker: keeps the app on the phone so it opens with no signal.
 // When any app file changes, raise VERSION (keep it equal to APP_VERSION in index.html).
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const CACHE = 'moon-finder-' + VERSION;
 const FONTS = 'moon-finder-fonts';
 const ASSETS = [
