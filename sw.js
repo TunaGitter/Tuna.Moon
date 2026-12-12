@@ -1,12 +1,12 @@
 // Moon finder service worker: keeps the app on the phone so it opens with no signal.
 // When any app file changes, raise VERSION (keep it equal to APP_VERSION in index.html).
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const CACHE = 'moon-finder-' + VERSION;
 const FONTS = 'moon-finder-fonts';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
-  'icons/apple-touch-icon.png', 'icons/favicon-32.png'
+  'icon-192.png', 'icon-512.png', 'maskable-192.png', 'maskable-512.png',
+  'apple-touch-icon.png', 'favicon-32.png'
 ];
 
 self.addEventListener('install', e => {

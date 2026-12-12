@@ -8,8 +8,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Moon finder</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" href="icons/favicon-32.png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -553,7 +553,7 @@ $('gps').onclick=useGPS;
 resize();updateMoon();setInterval(updateMoon,1000);requestAnimationFrame(frame);
 
 // ---- app: version, offline copy, updates, auto-start ----
-const APP_VERSION='1.0.1'; // keep equal to VERSION in sw.js
+const APP_VERSION='1.0.2'; // keep equal to VERSION in sw.js
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 $('ver').textContent='Version '+APP_VERSION+(standalone?' · installed app':'');
 if('serviceWorker' in navigator&&location.protocol!=='file:'){
