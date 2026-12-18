@@ -1,8 +1,9 @@
 // Moon finder service worker: keeps the app on the phone so it opens with no signal.
 // When any app file changes, raise VERSION (keep it equal to APP_VERSION in index.html).
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = 'moon-finder-' + VERSION;
 const FONTS = 'moon-finder-fonts';
+const TERRAIN = 'moon-finder-terrain'; // elevation tiles, kept across app updates
 const SHELL = 'index.html'; // the app itself: required for offline use
 const EXTRAS = ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'maskable-192.png',
                 'maskable-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
@@ -29,7 +30,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('moon-finder-') && k !== CACHE && k !== FONTS) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('moon-finder-') && k !== CACHE && k !== FONTS && k !== TERRAIN) await caches.delete(k);
     await self.clients.claim();
   })());
 });
@@ -67,6 +68,19 @@ self.addEventListener('fetch', e => {
   // App files: saved copy first.
   if (url.origin === location.origin) {
     e.respondWith((async () => (await caches.match(req, OPTS)) || fetch(req).catch(() => Response.error()))());
+    return;
+  }
+
+  // Elevation tiles: saved copy first (they never change), so terrain works offline.
+  if (url.pathname.includes('/terrarium/')) {
+    e.respondWith((async () => {
+      const c = await caches.open(TERRAIN);
+      const hit = await c.match(req, OPTS);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    })());
     return;
   }
 

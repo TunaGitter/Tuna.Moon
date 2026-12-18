@@ -136,8 +136,8 @@ input[type=range]{flex:1;accent-color:var(--acc);min-height:44px}
   <div class="facts" id="facts">
     <div><span id="fAltL">Altitude</span><strong id="fAlt">—</strong></div>
     <div><span>Bearing</span><strong id="fAz">—</strong></div>
-    <div><span id="fNext1L">Next rise</span><strong id="fNext1">—</strong></div>
-    <div><span id="fNext2L">Next set</span><strong id="fNext2">—</strong></div>
+    <div><span id="fNext1L">Next rise</span><strong id="fNext1">—</strong><span id="fNext1s"></span></div>
+    <div><span id="fNext2L">Next set</span><strong id="fNext2">—</strong><span id="fNext2s"></span></div>
     <div id="fTDistC"><span>Distance</span><strong id="fTDist">—</strong><span id="fLT" style="margin-top:2px"></span></div>
     <div id="fVisC"><span>Visibility</span><strong id="fVis" style="white-space:normal;font-size:17px">—</strong></div>
   </div>
@@ -172,6 +172,15 @@ input[type=range]{flex:1;accent-color:var(--acc);min-height:44px}
       <button class="btn" id="align">Align on the Moon</button>
       <button class="btn" id="reset">Reset</button>
     </div>
+  </details>
+
+  <details id="terD">
+    <summary>Terrain</summary>
+    <div class="row"><label style="flex:1;display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);font-size:16px"><input type="checkbox" id="terOn" style="width:22px;height:22px;accent-color:var(--acc)"> Show hills and mountains on the horizon</label></div>
+    <p class="note" id="terTxt">Waiting for your location…</p>
+    <div class="row"><button class="btn" id="terRefresh">Download again</button></div>
+    <p class="note">The skyline comes from elevation data out to about 37 miles, roughly 2–4 MB per place, and is saved on your phone for offline use. Heading somewhere with no signal? While online, enter that spot under Location and its terrain gets saved too.</p>
+    <p class="note">Elevation data: Terrain Tiles on AWS (Mapzen), from SRTM, USGS and other open sources.</p>
   </details>
 
   <details>
@@ -286,11 +295,13 @@ function bodyAt(id,date,phi,lam){
   const h=eclToHor(e.lon,e.lat,JD,phi,lam);
   return{alt:h.alt+refract(h.alt),az:h.az,dist:id==='sun'?e.dist/149597870.7:e.dist};
 }
-function riseSetBody(id,from,phi,lam){
-  if(id==='moon')return riseSet(from,phi,lam);
-  const thr=id==='sun'?-0.27:0,step=6e5;let rise=null,set=null,prev=bodyAt(id,from,phi,lam).alt-thr;
+// hz (optional): az => skyline altitude, so rise/set happen over the real terrain
+function riseSetBody(id,from,phi,lam,hz){
+  const base=id==='sun'?-0.27:id==='moon'?-0.26:0,step=6e5;
+  const f=t=>{const b=bodyAt(id,t,phi,lam);return b.alt-base-(hz?hz(b.az):0)};
+  let rise=null,set=null,prev=f(from);
   for(let t=from.getTime()+step;t<=from.getTime()+30*3600e3&&(!rise||!set);t+=step){
-    const cur=bodyAt(id,new Date(t),phi,lam).alt-thr;
+    const cur=f(new Date(t));
     if((prev<0)!==(cur<0)){const tc=new Date(t-step*cur/(cur-prev));if(cur>0){if(!rise)rise=tc}else if(!set)set=tc}
     prev=cur;
   }
@@ -315,7 +326,7 @@ const BODY={sun:{name:'Sun',col:'#ffcf5a'},moon:{name:'Moon',col:'#f4ecd2'},merc
   saturn:{name:'Saturn',col:'#e9d79a',r:5.5},uranus:{name:'Uranus',col:'#9fe0e6',r:4},neptune:{name:'Neptune',col:'#7f9cff',r:4}};
 let shown=Object.assign({sun:true,moon:true,mercury:true,venus:true,mars:true,jupiter:true,saturn:true,uranus:false,neptune:false},store.get('shown',{}));
 let targetId=store.get('target','moon');if(!BODY[targetId])targetId='moon';
-let pos={},tgt=null,hits=[];
+let pos={},tgt=null,hits=[],rsFlat=null;
 const the=id=>id==='sun'||id==='moon'?'the '+BODY[id].name:BODY[id].name;
 const The=id=>{const s=the(id);return s.charAt(0).toUpperCase()+s.slice(1)};
 function fmtDist(au,id){
@@ -324,9 +335,9 @@ function fmtDist(au,id){
 }
 const lightTime=au=>{const m=au*8.3167;return m<90?m.toFixed(1)+' light-min':(m/60).toFixed(1)+' light-hr'};
 function visText(id,p){
-  const sunAlt=pos.sun.alt;
-  if(id==='sun')return p.alt>0?'Up · daytime. Never look straight at it.':p.alt>-6?'Down · twilight':p.alt>-18?'Down · late twilight':'Down · night';
-  if(p.alt<0)return 'Below the horizon';
+  const sunAlt=pos.sun.alt,hz=horizonAt(p.az),blocked=p.alt<hz;
+  if(id==='sun')return blocked&&p.alt>0?'Up · behind terrain. Never look straight at it.':p.alt>0?'Up · daytime. Never look straight at it.':p.alt>-6?'Down · twilight':p.alt>-18?'Down · late twilight':'Down · night';
+  if(blocked)return p.alt>=0?`Up · behind terrain (skyline there is ${hz.toFixed(1)}° up)`:'Below the horizon';
   const el=angBetween(dirVec(p.az,p.alt),dirVec(pos.sun.az,pos.sun.alt));
   if(id!=='moon'&&el<12)return 'Up · lost in the Sun’s glare';
   if(id==='moon')return sunAlt>0?'Up · daytime, look for a pale moon':'Up · visible now';
@@ -366,8 +377,10 @@ function renderTarget(){
   $('fAlt').textContent=(tgt.alt>=0?'':'−')+Math.abs(tgt.alt).toFixed(1)+'°'+(tgt.alt>=0?' up':' below');
   $('fAz').textContent=tgt.az.toFixed(0)+'° '+dirName(tgt.az);
   const first=rs.rise&&(!rs.set||rs.rise<rs.set)?['Next rise',rs.rise,'Next set',rs.set]:['Next set',rs.set,'Next rise',rs.rise];
-  $('fNext1L').textContent=first[0];$('fNext1').textContent=tfmt(first[1]);
-  $('fNext2L').textContent=first[2];$('fNext2').textContent=tfmt(first[3]);
+  $('fNext1L').textContent=first[0]+(rsFlat?' over terrain':'');$('fNext1').textContent=tfmt(first[1]);
+  $('fNext2L').textContent=first[2]+(rsFlat?' behind terrain':'');$('fNext2').textContent=tfmt(first[3]);
+  const flatOf=k=>rsFlat?'Flat horizon: '+tfmt(rsFlat[k]):'';
+  $('fNext1s').textContent=flatOf(first[0]==='Next rise'?'rise':'set');$('fNext2s').textContent=flatOf(first[2]==='Next rise'?'rise':'set');
   const isMoon=targetId==='moon'; // the Moon's distance is already in its phase card
   $('fTDistC').hidden=isMoon;$('fVisC').classList.toggle('wide',isMoon);
   $('fTDist').textContent=fmtDist(tgt.dist,targetId);$('fLT').textContent='Light takes '+lightTime(tgt.dist).replace(' light-',' ');
@@ -461,7 +474,88 @@ function gpsFix(lat,lon,acc){
   if(loc&&distKm(loc,{lat,lon})<0.5){$('locTxt').textContent=`Location (GPS): ${loc.lat.toFixed(3)}°, ${loc.lon.toFixed(3)}° ±${Math.round(acc)} m`;return}
   setLoc(lat,lon,'GPS',acc);
 }
+// ---- terrain: real skyline from elevation tiles (Terrain Tiles on AWS, Terrarium PNG) ----
+const TILE_BASE=store.get('tileBase','https://s3.amazonaws.com/elevation-tiles-prod/terrarium');
+const TER_STEP=0.5,TER_N=720,NEAR_KM=8,FAR_KM=60;
+let terrain=null,terOn=store.get('terrain',true),terBusy=false,terTimer=null;
+function horizonAt(az){
+  if(!terrain||!terOn)return 0;
+  const f=n360(az)/TER_STEP,i=Math.floor(f)%TER_N,j=(i+1)%TER_N,t=f-Math.floor(f);
+  return terrain.prof[i]*(1-t)+terrain.prof[j]*t;
+}
+const merc=(lat,lon,z)=>{const n=256*2**z,f=lat*D2R;return[(lon+180)/360*n,(1-Math.log(Math.tan(f)+1/Math.cos(f))/Math.PI)/2*n]};
+async function getTile(z,x,y){
+  const r=await fetch(`${TILE_BASE}/${z}/${x}/${y}.png`);if(!r.ok)throw new Error('tile '+r.status);
+  const bmp=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
+  const c=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(256,256):Object.assign(document.createElement('canvas'),{width:256,height:256});
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0);
+  const d=g.getImageData(0,0,256,256).data,a=new Float32Array(65536);
+  for(let i=0;i<65536;i++)a[i]=d[i*4]*256+d[i*4+1]+d[i*4+2]/256-32768;
+  return a;
+}
+function tileList(lat,lon,z,km){
+  const dLat=km/111.32,dLon=km/(111.32*cd(lat)),[x0,y0]=merc(lat+dLat,lon-dLon,z),[x1,y1]=merc(lat-dLat,lon+dLon,z),out=[];
+  for(let x=Math.floor(x0/256);x<=Math.floor(x1/256);x++)for(let y=Math.floor(y0/256);y<=Math.floor(y1/256);y++)out.push([z,x,y]);
+  return out;
+}
+function sampler(tiles,z){ // bilinear elevation lookup (m); NaN where no tile
+  return(lat,lon)=>{
+    const[X,Y]=merc(lat,lon,z),px=X-.5,py=Y-.5,x0=Math.floor(px),y0=Math.floor(py),fx=px-x0,fy=py-y0;
+    const g=(x,y)=>{const t=tiles.get(z+'/'+(x>>8)+'/'+(y>>8));return t?t[(y&255)*256+(x&255)]:NaN};
+    return(g(x0,y0)*(1-fx)+g(x0+1,y0)*fx)*(1-fy)+(g(x0,y0+1)*(1-fx)+g(x0+1,y0+1)*fx)*fy;
+  };
+}
+// Highest angle of the ground in each direction, out to 60 km, with Earth curvature and normal refraction.
+async function computeProfile(lat,lon,near,far){
+  let h0=near(lat,lon);if(!(h0===h0))h0=far(lat,lon);if(!(h0===h0))return null;
+  const floor=h0<0?-90:0,eye=h0+1.6,mLat=111320,mLon=111320*cd(lat),K=(1-0.13)/(2*6371000); // floor: sea surface, not sea bed
+  const prof=new Float32Array(TER_N),dist=new Float32Array(TER_N);
+  for(let i=0;i<TER_N;i++){
+    const az=i*TER_STEP,s=sd(az),c=cd(az);let best=-90,bd=0;
+    for(let d=90;d<=FAR_KM*1000;d+=Math.max(20,d*.012)){
+      const la=lat+d*c/mLat,lo=lon+d*s/mLon;let h=d<NEAR_KM*1000?near(la,lo):NaN;if(!(h===h))h=far(la,lo);if(!(h===h))continue;
+      if(h<floor)h=floor;
+      const a=Math.atan2(h-eye-d*d*K,d)*R2D;if(a>best){best=a;bd=d}
+    }
+    prof[i]=bd?best:0;dist[i]=bd;
+    if(i%90===89)await new Promise(r=>setTimeout(r,0)); // keep the app responsive
+  }
+  let mi=0;for(let i=1;i<TER_N;i++)if(prof[i]>prof[mi])mi=i;
+  return{lat,lon,h0,prof,dist,maxAlt:prof[mi],maxAz:mi*TER_STEP,maxDist:dist[mi]};
+}
+function packTer(t){return{lat:t.lat,lon:t.lon,h0:Math.round(t.h0),p:Array.from(t.prof,v=>Math.round(v*100)),d:Array.from(t.dist,v=>Math.round(v/10)),at:Date.now()}}
+function unpackTer(s){const prof=Float32Array.from(s.p,v=>v/100),dist=Float32Array.from(s.d,v=>v*10);let mi=0;for(let i=1;i<TER_N;i++)if(prof[i]>prof[mi])mi=i;
+  return{lat:s.lat,lon:s.lon,h0:s.h0,prof,dist,maxAlt:prof[mi],maxAz:mi*TER_STEP,maxDist:dist[mi]}}
+function terMsg(t){$('terTxt').textContent=t}
+function terSummary(){if(!terrain)return;const ft=Math.round(terrain.h0*3.281).toLocaleString();
+  terMsg(`Terrain loaded for ${terrain.lat.toFixed(3)}°, ${terrain.lon.toFixed(3)}° (ground ${ft} ft). Highest skyline: ${terrain.maxAlt.toFixed(1)}° up toward the ${dirName(terrain.maxAz)}, ${(terrain.maxDist/1609).toFixed(1)} mi away.`)}
+function scheduleTerrain(lat,lon,force){clearTimeout(terTimer);terTimer=setTimeout(()=>loadTerrain(lat,lon,force),600)}
+async function loadTerrain(lat,lon,force){
+  if(terBusy)return;
+  const saved=store.get('terrainProf',[]),hit=saved.find(s=>distKm(s,{lat,lon})<0.3);
+  if(hit&&!force){terrain=unpackTer(hit);terSummary();lastRS=null;updateMoon();return}
+  terBusy=true;$('terRefresh').disabled=true;
+  try{
+    const jobs=[...tileList(lat,lon,12,NEAR_KM),...tileList(lat,lon,10,FAR_KM)],tiles=new Map();let done=0;
+    terMsg(`Downloading terrain… 0 of ${jobs.length} tiles`);
+    const queue=[...jobs];
+    await Promise.all(Array.from({length:6},async()=>{while(queue.length){const[z,x,y]=queue.shift();
+      tiles.set(z+'/'+x+'/'+y,await getTile(z,x,y));terMsg(`Downloading terrain… ${++done} of ${jobs.length} tiles`)}}));
+    terMsg('Working out the skyline…');
+    const t=await computeProfile(lat,lon,sampler(tiles,12),sampler(tiles,10));
+    if(!t)throw new Error('no elevation here');
+    terrain=t;
+    const list=[packTer(t),...saved.filter(s=>distKm(s,{lat,lon})>=0.3)].slice(0,12);store.set('terrainProf',list);
+    terSummary();lastRS=null;updateMoon();
+  }catch(e){
+    const near=saved.map(s=>[distKm(s,{lat,lon}),s]).sort((a,b)=>a[0]-b[0])[0];
+    if(near&&near[0]<3){terrain=unpackTer(near[1]);terSummary();terMsg($('terTxt').textContent+` (Saved terrain from ${near[0].toFixed(1)} km away; couldn't update: ${navigator.onLine?'download failed':'offline'}.)`)}
+    else{terrain=null;terMsg(navigator.onLine?'Couldn’t download terrain here. Showing a flat horizon.':'Terrain for this spot isn’t saved and you’re offline. Showing a flat horizon.')}
+    lastRS=null;updateMoon();
+  }finally{terBusy=false;$('terRefresh').disabled=false}
+}
 function setLoc(lat,lon,how,acc){
+  setTimeout(()=>scheduleTerrain(lat,lon),0);
   loc={lat,lon};store.set('loc',loc);lastRS=pathT=phT=null;
   $('locTxt').textContent=`Location (${how}): ${lat.toFixed(3)}°, ${lon.toFixed(3)}°`+(acc?` ±${Math.round(acc)} m`:'');
   $('lat').value=lat.toFixed(4);$('lon').value=lon.toFixed(4);
@@ -493,7 +587,11 @@ function updateMoon(){
   const now=viewT();moon=moonAt(now,loc.lat,loc.lon);
   pos={};for(const id of BODIES)pos[id]=id==='moon'?{alt:moon.alt,az:moon.az,dist:moon.dist/149597870.7}:bodyAt(id,now,loc.lat,loc.lon);
   tgt=shown[targetId]?pos[targetId]:null;
-  if(far(lastRS,+now,60000)){rs=riseSetBody(targetId,now,loc.lat,loc.lon);lastRS=+now}
+  if(far(lastRS,+now,60000)){
+    const useT=terrain&&terOn;
+    rs=riseSetBody(targetId,now,loc.lat,loc.lon,useT?horizonAt:null);
+    rsFlat=useT?riseSetBody(targetId,now,loc.lat,loc.lon):null;lastRS=+now;
+  }
   if(far(pathT,+now,300000)){path=[];for(let h=-12;h<=12;h++){const d=new Date(+now+h*36e5),m=bodyAt(targetId,d,loc.lat,loc.lon);path.push({h,alt:m.alt,az:m.az,d})}pathT=+now}
   if(far(phT,+now,3600e3)){ph=phaseEvents(now,loc.lat,loc.lon);phT=+now}
   renderSky();renderTarget();
@@ -565,7 +663,25 @@ function drawScope(W,H,ax){
   ctx.fillStyle='#0d1530';ctx.fillRect(0,0,W,H);
   const ux=xs[2],uy=ys[2],uz=fw[2],q=ux*ux+uy*uy;
   for(const[s,m]of stars){if(s[2]<0.02)continue;const p=proj(s);if(p){ctx.fillStyle='rgba(236,235,228,.55)';ctx.fillRect(p.x,p.y,m,m)}}
-  if(q>1e-4){
+  // real skyline: ground fill follows the ridgeline (pinhole projection), flat horizon kept as a faint dashed guide
+  let terDone=false;
+  if(terrain&&terOn&&q>1e-4){
+    const camAz=vAz(fw),pts=[];
+    for(let a=-100;a<=100;a+=.5){const az=camAz+a,p=proj(dirVec(az,horizonAt(az)));if(p)pts.push(p)}
+    if(pts.length>2){
+      const gl=Math.sqrt(q),gx=-ux/gl,gy=uy/gl,L=4*(W+H),f0=pts[0],f1=pts[pts.length-1];
+      ctx.beginPath();ctx.moveTo(f0.x,f0.y);for(const p of pts)ctx.lineTo(p.x,p.y);
+      ctx.lineTo(f1.x+gx*L,f1.y+gy*L);ctx.lineTo(f0.x+gx*L,f0.y+gy*L);ctx.closePath();
+      const gr=ctx.createLinearGradient(cx,cy,cx+gx*H*.6,cy+gy*H*.6);gr.addColorStop(0,'rgba(44,34,24,.96)');gr.addColorStop(1,'rgba(24,19,14,.96)');
+      ctx.fillStyle=gr;ctx.fill();
+      ctx.beginPath();ctx.moveTo(f0.x,f0.y);for(const p of pts)ctx.lineTo(p.x,p.y);ctx.strokeStyle='rgba(255,181,71,.85)';ctx.lineWidth=1.6;ctx.stroke();
+      const k=-uz*f/q,px=cx+ux*k,py=cy-uy*k,dx=-uy,dy=-ux;
+      ctx.save();ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(px+dx*L,py+dy*L);ctx.lineTo(px-dx*L,py-dy*L);ctx.strokeStyle='rgba(236,235,228,.22)';ctx.lineWidth=1;ctx.stroke();ctx.restore();
+      terDone=true;
+    }
+  }
+  if(terDone){}
+  else if(q>1e-4){
     const k=-uz*f/q,px=cx+ux*k,py=cy-uy*k,dx=-uy,dy=-ux,L=4*(W+H);
     // ground side is direction (-ux, +uy) in canvas coords
     const gx=-ux/Math.sqrt(q),gy=uy/Math.sqrt(q);
@@ -575,7 +691,7 @@ function drawScope(W,H,ax){
   }else if(uz<0){ctx.fillStyle='rgba(28,22,16,.93)';ctx.fillRect(0,0,W,H)}
   // bearing ticks on horizon
   ctx.font='600 13px Manrope,system-ui';ctx.textAlign='center';
-  for(let a=0;a<360;a+=15){const p=proj(dirVec(a,0));if(!p||p.x<-40||p.x>W+40||p.y<-40||p.y>H+40)continue;
+  for(let a=0;a<360;a+=15){const p=proj(dirVec(a,horizonAt(a)));if(!p||p.x<-40||p.x>W+40||p.y<-40||p.y>H+40)continue;
     const card=a%45===0;ctx.strokeStyle='rgba(255,181,71,.8)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(p.x,p.y-(card?10:5));ctx.lineTo(p.x,p.y+(card?10:5));ctx.stroke();
     if(card){ctx.fillStyle='#ffb547';ctx.fillText(dirName(a),p.x,p.y-16)}else{ctx.fillStyle='rgba(154,163,184,.9)';ctx.fillText(a+'°',p.x,p.y+22)}}
   // reticle
@@ -585,10 +701,10 @@ function drawScope(W,H,ax){
   if(path&&tgt){ // target's track ±12 h, hour dots, labels every 3 h
     let prev=null;ctx.lineWidth=1.5;ctx.font='600 12px Manrope,system-ui';
     for(const pt of path){
-      const q=proj(dirVec(pt.az,pt.alt)),col=pt.alt<0?'rgba(154,163,184,.35)':'rgba(244,236,210,.5)';
+      const q=proj(dirVec(pt.az,pt.alt)),col=pt.alt<horizonAt(pt.az)?'rgba(154,163,184,.35)':'rgba(244,236,210,.5)';
       if(q&&prev){ctx.strokeStyle=col;ctx.beginPath();ctx.moveTo(prev.x,prev.y);ctx.lineTo(q.x,q.y);ctx.stroke()}
       if(q&&pt.h){ctx.fillStyle=col;ctx.beginPath();ctx.arc(q.x,q.y,pt.h%3?2:3.5,0,7);ctx.fill();
-        if(pt.h%3===0&&q.x>-20&&q.x<W+20&&q.y>-20&&q.y<H+20){ctx.fillStyle=pt.alt<0?'#9aa3b8':'#ecebe4';ctx.fillText(hourLbl(pt.d),q.x,q.y-9)}}
+        if(pt.h%3===0&&q.x>-20&&q.x<W+20&&q.y>-20&&q.y<H+20){ctx.fillStyle=pt.alt<horizonAt(pt.az)?'#9aa3b8':'#ecebe4';ctx.fillText(hourLbl(pt.d),q.x,q.y-9)}}
       prev=q;
     }
   }
@@ -598,11 +714,11 @@ function drawScope(W,H,ax){
   for(const id of drawOrder()){
     const pp=pos[id],v=dirVec(pp.az,pp.alt),p=proj(v);
     if(!p||p.x<-60||p.x>W+60||p.y<-60||p.y>H+60)continue;
-    const below=pp.alt<0,r=id==='moon'||id==='sun'?big:BODY[id].r;let lit=0;
+    const below=pp.alt<horizonAt(pp.az),r=id==='moon'||id==='sun'?big:BODY[id].r;let lit=0;
     if(id==='moon'){const sv=dirVec(moon.sunAz,moon.sunAlt),tw=nrm(sub(sv,mul(v,dot(sv,v)))),p2=proj(nrm([v[0]+tw[0]*.05,v[1]+tw[1]*.05,v[2]+tw[2]*.05]));lit=p2?Math.atan2(p2.y-p.y,p2.x-p.x):0}
     drawBody(ctx,id,p.x,p.y,r,below,lit);
     const isT=id===targetId;if(isT)targetRing(ctx,p.x,p.y,r);
-    labels.push({text:BODY[id].name+(isT&&below?' (below horizon)':''),x:p.x,y:p.y,r:isT?r+9:(id==='saturn'?r*2.2:r)+1,isT,col:below?'#9aa3b8':isT?'#ffb547':BODY[id].col});
+    labels.push({text:BODY[id].name+(isT&&below?(pp.alt<0?' (below horizon)':' (behind terrain)'):''),x:p.x,y:p.y,r:isT?r+9:(id==='saturn'?r*2.2:r)+1,isT,col:below?'#9aa3b8':isT?'#ffb547':BODY[id].col});
     hits.push({id,x:p.x,y:p.y,r:Math.max(r+10,24)});
   }
   drawLabels(ctx,labels);
@@ -612,7 +728,7 @@ function drawScope(W,H,ax){
     const sx=dot(mv,xs),sy=dot(mv,ys),behind=dot(mv,fw)<=0.02,dAz=wrap180(tgt.az-vAz(fw));
     const ang=behind?(dAz>=0?0:Math.PI):Math.atan2(-sy,sx);
     const ex=(W/2-34)/Math.abs(Math.cos(ang)||1e-6),ey=(H/2-90)/Math.abs(Math.sin(ang)||1e-6),d=Math.min(ex,ey);
-    arrow(cx+Math.cos(ang)*d,cy+Math.sin(ang)*d,ang,tgt.alt<0?'#9aa3b8':'#ffb547');
+    arrow(cx+Math.cos(ang)*d,cy+Math.sin(ang)*d,ang,tgt.alt<horizonAt(tgt.az)?'#9aa3b8':'#ffb547');
   }
 }
 
@@ -622,6 +738,12 @@ function drawCompass(W,H,ax){
   ctx.save();ctx.translate(cx,cy);
   ctx.beginPath();ctx.arc(0,0,R*1.32,0,7);ctx.fillStyle='rgba(28,22,16,.9)';ctx.fill();
   ctx.beginPath();ctx.arc(0,0,R,0,7);ctx.fillStyle='#111b3b';ctx.fill();ctx.strokeStyle='rgba(255,181,71,.7)';ctx.lineWidth=1.5;ctx.stroke();
+  if(terrain&&terOn){ // skyline ring: terrain fills in from the edge, a hill pushes it toward the center
+    const rr=h=>h>=0?R*(90-h)/90:R*(1+Math.min(-h,90)/90*.3),pt=az=>{const t=(az-heading)*D2R,r=rr(horizonAt(az));return[Math.sin(t)*r,-Math.cos(t)*r]};
+    ctx.beginPath();ctx.arc(0,0,R*1.32,0,7);const[sx0,sy0]=pt(0);ctx.moveTo(sx0,sy0);for(let a=.5;a<360;a+=.5){const[x,y]=pt(a);ctx.lineTo(x,y)}ctx.closePath();
+    ctx.fillStyle='rgba(52,40,28,.95)';ctx.fill('evenodd');
+    ctx.beginPath();ctx.moveTo(sx0,sy0);for(let a=.5;a<=360;a+=.5){const[x,y]=pt(a);ctx.lineTo(x,y)}ctx.strokeStyle='rgba(255,181,71,.85)';ctx.lineWidth=1.4;ctx.stroke();
+  }
   ctx.strokeStyle='rgba(236,235,228,.12)';for(const k of[1/3,2/3]){ctx.beginPath();ctx.arc(0,0,R*k,0,7);ctx.stroke()}
   ctx.font='800 15px Manrope,system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
   for(let a=0;a<360;a+=15){const t=(a-heading)*D2R,s=Math.sin(t),c=-Math.cos(t),card=a%90===0;
@@ -631,9 +753,9 @@ function drawCompass(W,H,ax){
   const cpos=(az,alt)=>{const t=(az-heading)*D2R,rr=alt>=0?R*(90-alt)/90:R*(1+Math.min(-alt,90)/90*.3);return[Math.sin(t)*rr,-Math.cos(t)*rr]};
   hits=[];
   if(path&&tgt){let prev=null;ctx.lineWidth=1.5;ctx.font='600 12px Manrope,system-ui';
-    for(const pt of path){const[qx,qy]=cpos(pt.az,pt.alt),col=pt.alt<0?'rgba(154,163,184,.35)':'rgba(244,236,210,.5)';
+    for(const pt of path){const[qx,qy]=cpos(pt.az,pt.alt),col=pt.alt<horizonAt(pt.az)?'rgba(154,163,184,.35)':'rgba(244,236,210,.5)';
       if(prev){ctx.strokeStyle=col;ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.lineTo(qx,qy);ctx.stroke()}
-      if(pt.h){ctx.fillStyle=col;ctx.beginPath();ctx.arc(qx,qy,pt.h%3?2:3.5,0,7);ctx.fill();if(pt.h%3===0&&pt.alt>=0){ctx.fillStyle='#ecebe4';ctx.fillText(hourLbl(pt.d),qx,qy-11)}}
+      if(pt.h){ctx.fillStyle=col;ctx.beginPath();ctx.arc(qx,qy,pt.h%3?2:3.5,0,7);ctx.fill();if(pt.h%3===0&&pt.alt>=horizonAt(pt.az)){ctx.fillStyle='#ecebe4';ctx.fillText(hourLbl(pt.d),qx,qy-11)}}
       prev=[qx,qy]}}
   if(tgt){
     const[x,y]=cpos(tgt.az,tgt.alt);
@@ -643,7 +765,7 @@ function drawCompass(W,H,ax){
     ctx.font='600 12px Manrope,system-ui';ctx.textBaseline='alphabetic';
     const labels=[];
     for(const id of drawOrder()){
-      const pp=pos[id],[x,y]=cpos(pp.az,pp.alt),below=pp.alt<0,big=id==='moon'||id==='sun',r=big?Math.max(14,R*.09):BODY[id].r;
+      const pp=pos[id],[x,y]=cpos(pp.az,pp.alt),below=pp.alt<horizonAt(pp.az),big=id==='moon'||id==='sun',r=big?Math.max(14,R*.09):BODY[id].r;
       drawBody(ctx,id,x,y,r,below,(moon.sunAz-heading-90)*D2R);
       const isT=id===targetId;if(isT)targetRing(ctx,x,y,r);
       labels.push({text:BODY[id].name,x,y,r:isT?r+9:(id==='saturn'?r*2.2:r)+1,isT,col:below?'#9aa3b8':isT?'#ffb547':BODY[id].col});
@@ -717,11 +839,13 @@ function guide(flat,hd,camAlt){
   else{
     const id=targetId,dAz=wrap180(tgt.az-hd),dAlt=tgt.alt-camAlt,where=tgt.alt>=0?`${tgt.alt.toFixed(0)}° above the horizon`:`${Math.abs(tgt.alt).toFixed(0)}° below the horizon`;
     const turn=Math.abs(dAz)<3?'':`Turn ${dAz>0?'right':'left'} ${Math.abs(dAz).toFixed(0)}°`;
-    const vis=visText(id,tgt),note=tgt.alt>=0?' · '+vis.split('·').pop().trim():(rs&&rs.rise?'. Rises '+tfmt(rs.rise):'');
+    const hz=horizonAt(tgt.az),blocked=tgt.alt<hz,vis=visText(id,tgt);
+    const clears=rs&&rs.rise?(tgt.alt>=0?'. Clears the ridge '+tfmt(rs.rise):'. Rises '+tfmt(rs.rise)):'';
+    const note=blocked?(tgt.alt>=0?` but hidden behind terrain`+clears:clears):' · '+vis.split('·').pop().trim();
     if(flat){big=turn||`${The(id)} is straight ahead`;sub=`${The(id)} is ${where}, toward the ${dirName(tgt.az)}`+note}
     else{
       const tilt=Math.abs(dAlt)<3?'':`tilt ${dAlt>0?'up':'down'} ${Math.abs(dAlt).toFixed(0)}°`;
-      big=!turn&&!tilt?(tgt.alt>=0?`Locked on ${the(id)}`:`${The(id)} is right there, under the ground`):[turn,tilt].filter(Boolean).join(', ');
+      big=!turn&&!tilt?(!blocked?`Locked on ${the(id)}`:tgt.alt>=0?`${The(id)} is behind that ridge`:`${The(id)} is right there, under the ground`):[turn,tilt].filter(Boolean).join(', ');
       big=big.charAt(0).toUpperCase()+big.slice(1);
       sub=`${The(id)} is ${where}`+note;
     }
@@ -748,10 +872,13 @@ $('align').onclick=()=>{
 };
 $('setLoc').onclick=()=>{const a=parseFloat($('lat').value),b=parseFloat($('lon').value);if(isFinite(a)&&isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180)setLoc(a,b,'manual')};
 $('gps').onclick=useGPS;
+$('terOn').checked=terOn;
+$('terOn').onchange=()=>{terOn=$('terOn').checked;store.set('terrain',terOn);lastRS=null;updateMoon()};
+$('terRefresh').onclick=()=>{if(loc)loadTerrain(loc.lat,loc.lon,true)};
 resize();updateMoon();setInterval(updateMoon,1000);requestAnimationFrame(frame);
 
 // ---- app: version, offline copy, updates, auto-start ----
-const APP_VERSION='1.1.0'; // keep equal to VERSION in sw.js
+const APP_VERSION='1.2.0'; // keep equal to VERSION in sw.js
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 $('ver').textContent='Version '+APP_VERSION+(standalone?' · installed app':'');
 if('serviceWorker' in navigator&&location.protocol!=='file:'){
