@@ -172,6 +172,9 @@ input[type=range]{flex:1;accent-color:var(--acc);min-height:44px}
       <button class="btn" id="align">Align on the Moon</button>
       <button class="btn" id="reset">Reset</button>
     </div>
+    <p class="note" id="senTxt">Compass: not started</p>
+    <p class="note">If the view ever jumps around, tap Record, hold the phone the way you were when it happened for 20 seconds, then save the log and send it over.</p>
+    <div class="row"><button class="btn" id="recBtn">Record 20 s sensor log</button><button class="btn" id="recSave" hidden>Save log</button><button class="btn" id="recCopy" hidden>Copy log</button></div>
   </details>
 
   <details id="terD">
@@ -423,7 +426,18 @@ function avgBasis(){
 }
 function pushSample(a,b,g){
   if(a==null||b==null||g==null)return;
-  const m=matFromEuler(n360(a-(src==='rel'?0:corr)),b,g);
+  pushM(matFromEuler(n360(a-(src==='rel'?0:corr)),b,g));
+}
+// Rotation from the AbsoluteOrientationSensor quaternion (device → East/North/Up), turned by the compass correction.
+// Unlike alpha/beta/gamma it has no dead zone when the phone is held upright, which is how you aim at the sky.
+const corrRot=(v,c)=>{const C=cd(c),S=sd(c);return[C*v[0]+S*v[1],-S*v[0]+C*v[1],v[2]]};
+function matFromQuat(q,c){
+  const[x,y,z,w]=q;
+  return{X:corrRot([1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y)],c),Y:corrRot([2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x)],c),Z:corrRot([2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y)],c)};
+}
+let readings=0;
+function pushM(m){
+  readings++;
   if(BUF.length){const av=avgBasis();
     if(Math.max(angBetween(av.Z,m.Z),angBetween(av.Y,m.Y))>SPIKE){if(++spikes<3)return;BUF.length=0}}
   spikes=0;BUF.push(m);if(BUF.length>BUFN)BUF.shift();
@@ -435,9 +449,47 @@ function screenAxes(b){ // account for screen rotation
 
 // ---- sensors ----
 function realSensor(){if(sim){sim=false;$('sim').style.display='none'}} // a late-starting compass takes over from the simulator
-function onAbs(e){if(e.alpha==null)return;realSensor();src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma};gotOri=true;pushSample(ori.a,ori.b,ori.g)}
+// ---- motion sensor (quaternion) with a safety check against the orientation events ----
+let aos=null,quatState='off',qChecks=[],lastEuler=null,lastEulerT=0,qCount=0,rec=null;
+function logRec(k,v){if(rec&&performance.now()<rec.until)rec.rows.push([Math.round(performance.now()-rec.t0),k,...v.map(x=>Math.round(x*100)/100)])}
+function startQuat(){
+  if(!('AbsoluteOrientationSensor' in window)){quatState='unavailable';return}
+  try{
+    aos=new AbsoluteOrientationSensor({frequency:60,referenceFrame:'device'});
+    aos.addEventListener('reading',onQuat);
+    aos.addEventListener('error',e=>{quatState='error ('+((e.error&&e.error.name)||'?')+')';if(src==='quat')src=null;BUF.length=0});
+    quatState='checking';aos.start();
+  }catch(e){quatState='unavailable'}
+}
+let qConj=false,qChecks2=[];
+function onQuat(){
+  const q=aos&&aos.quaternion;if(!q)return;
+  realSensor();gotOri=true;qCount++;logRec('q',q);
+  if(quatState==='checking'){
+    // trust the sensor only once it agrees with the orientation events (guards against odd phones);
+    // try both rotation directions, since browsers could report either
+    if(lastEuler&&performance.now()-lastEulerT<150){
+      const m1=matFromQuat(q,corr),m2=matFromQuat([-q[0],-q[1],-q[2],q[3]],corr);
+      qChecks.push(Math.max(angBetween(m1.Z,lastEuler.Z),angBetween(m1.Y,lastEuler.Y)));
+      qChecks2.push(Math.max(angBetween(m2.Z,lastEuler.Z),angBetween(m2.Y,lastEuler.Y)));
+    }
+    if(qChecks.length>=20){
+      const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1],a=med(qChecks),b=med(qChecks2);
+      if(Math.min(a,b)<8){qConj=b<a;quatState='on';src='quat';BUF.length=0}else{quatState='mismatch';try{aos.stop()}catch(e){}}
+    }else if(!lastEuler&&qCount>90){quatState='on';src='quat';BUF.length=0} // no orientation events at all: use the sensor
+    return;
+  }
+  if(quatState==='on')pushM(matFromQuat(qConj?[-q[0],-q[1],-q[2],q[3]]:q,corr));
+}
+function onAbs(e){
+  if(e.alpha==null)return;logRec('a',[e.alpha,e.beta,e.gamma]);
+  lastEuler=matFromEuler(n360(e.alpha-corr),e.beta,e.gamma);lastEulerT=performance.now();
+  if(quatState==='on')return;
+  realSensor();src='abs';ori={a:e.alpha,b:e.beta,g:e.gamma};gotOri=true;pushSample(ori.a,ori.b,ori.g);
+}
 function onRel(e){
-  if(src==='abs'||e.alpha==null)return;
+  if(e.alpha!=null)logRec('r',[e.alpha,e.beta,e.gamma]);
+  if(src==='abs'||src==='quat'||e.alpha==null)return;
   realSensor();
   if(e.webkitCompassHeading!=null){
     const off=n360(360-e.webkitCompassHeading-e.alpha);
@@ -455,6 +507,8 @@ async function start(auto){
   if(started)return;started=true;
   window.addEventListener('deviceorientationabsolute',onAbs);
   window.addEventListener('deviceorientation',onRel);
+  startQuat();
+  try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('portrait-primary').catch(()=>{})}catch(e){} // no flip when tilting back
   useGPS();
   try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}
   setTimeout(()=>{if(!gotOri){sim=true;$('sim').style.display='block';$('sim').open=true}},2500);
@@ -789,7 +843,7 @@ function frame(){
   else if(BUF.length){target=avgBasis()}
   if(target)smooth(target);
   if(basis){
-    const ax=screenAxes(basis),camAz=vAz(ax.fw),camAlt=vAlt(ax.fw);
+    const ax=screenAxes(basis),camAz=vAz(ax.fw),camAlt=vAlt(ax.fw);logRec('v',[camAz,camAlt]);
     // compass dial when held flat: enter below −50°, leave above −45° (5° hysteresis, no flicker)
     if(!autoCompass)flatMode=false;else if(!flatMode&&camAlt<-50)flatMode=true;else if(flatMode&&camAlt>-45)flatMode=false;
     const flat=flatMode;
@@ -865,20 +919,34 @@ $('tl').oninput=updateMoon;
 for(const b of document.querySelectorAll('[data-d]'))b.onclick=()=>{dayOff+=+b.dataset.d;updateMoon()};
 $('tNow').onclick=$('tBadge').onclick=()=>{dayOff=0;$('tl').value=0;updateMoon()};
 $('align').onclick=()=>{
-  if(!basis||!tgt||tgt.alt<0||sim||!ori||Math.abs(tOffset())>=60000)return;
+  if(!basis||!tgt||tgt.alt<0||sim||!gotOri||Math.abs(tOffset())>=60000)return;
   const camAz=vAz(screenAxes(basis).fw);
   corr=Math.round((corr+wrap180(tgt.az-camAz))*10)/10;
   $('corr').value=corr;store.set('corr',corr);
 };
 $('setLoc').onclick=()=>{const a=parseFloat($('lat').value),b=parseFloat($('lon').value);if(isFinite(a)&&isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180)setLoc(a,b,'manual')};
 $('gps').onclick=useGPS;
+// compass source status, once a second
+setInterval(()=>{
+  const n=readings;readings=0;
+  const what=src==='quat'?'motion sensor (smooth, no dead zone when held upright)':src==='abs'?'orientation events'+(quatState==='mismatch'?' (motion sensor disagreed, so not used)':quatState==='checking'?' while checking the motion sensor':''):
+    src==='ios'?'iPhone compass':src==='rel'?'no true north on this device':sim?'simulated':'waiting';
+  $('senTxt').textContent=`Compass: ${what} · ${n} readings/s`+(rec&&performance.now()<rec.until?` · recording ${Math.ceil((rec.until-performance.now())/1000)} s`:'');
+},1000);
+// sensor log: raw readings + what the app made of them, to diagnose jumps
+function recJSON(){return JSON.stringify({app:APP_VERSION,ua:navigator.userAgent,src,quatState,qChecks:qChecks.map(v=>Math.round(v*10)/10),corr,screen:(screen.orientation&&screen.orientation.type)||'',
+  cols:'ms, kind (q=motion sensor x,y,z,w | a=absolute events alpha,beta,gamma | r=relative events | v=view azimuth,altitude), values',rows:rec.rows})}
+$('recBtn').onclick=()=>{rec={t0:performance.now(),until:performance.now()+20000,rows:[]};$('recSave').hidden=$('recCopy').hidden=true;$('recBtn').disabled=true;
+  setTimeout(()=>{$('recBtn').disabled=false;$('recBtn').textContent='Record again';$('recSave').hidden=$('recCopy').hidden=false},20100)};
+$('recSave').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([recJSON()],{type:'application/json'}));a.download='moon-finder-sensor-log.json';document.body.appendChild(a);a.click();a.remove()};
+$('recCopy').onclick=async()=>{try{await navigator.clipboard.writeText(recJSON());$('recCopy').textContent='Copied'}catch(e){$('recCopy').textContent='Copy failed: use Save'}};
 $('terOn').checked=terOn;
 $('terOn').onchange=()=>{terOn=$('terOn').checked;store.set('terrain',terOn);lastRS=null;updateMoon()};
 $('terRefresh').onclick=()=>{if(loc)loadTerrain(loc.lat,loc.lon,true)};
 resize();updateMoon();setInterval(updateMoon,1000);requestAnimationFrame(frame);
 
 // ---- app: version, offline copy, updates, auto-start ----
-const APP_VERSION='1.2.0'; // keep equal to VERSION in sw.js
+const APP_VERSION='1.2.1'; // keep equal to VERSION in sw.js
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 $('ver').textContent='Version '+APP_VERSION+(standalone?' · installed app':'');
 if('serviceWorker' in navigator&&location.protocol!=='file:'){
